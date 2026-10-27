@@ -149,3 +149,9 @@ starting the web service. This is a static institutional site; no Relay API is
 proxied. It uses its own `relay.boniluan.com` certificate in the existing Certbot
 volume and renewal loop. Deployment checks and rollback are documented in
 `../relay/docs/SITE.md`. Other virtual hosts retain their existing routing and TLS.
+
+## Security maintenance — 2026-10-23
+
+The public edge uses Nginx 1.30.6 and Certbot 5.8.0, pinned by OCI digest. Existing TLS volumes, domain routing, Basic Auth and network aliases are preserved. Certificate renewal remains enabled.
+
+VPS backup and recovery procedures: [shared VPS runbook](https://github.com/BoniLuan/boniluan/blob/main/ops/vps/README.md).
