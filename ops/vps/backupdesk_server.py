@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 
 BATCH = re.compile(r"\d{8}T\d{6}Z\Z")
 DATA = {
@@ -27,6 +28,8 @@ DATA = {
     "sitio.db.age": "sitio",
     "redis.rdb.age": "finpulse",
 }
+FORBIDDEN = {"backup.age-key", "id_ed25519_github", "ssh_host_ed25519_key", "ssh_host_rsa_key"}
+SOURCES = ["finpulse-db-1", "vigil-postgres-1", "relay-dev-relay-db-1", "lume-db-1", "sitio-role", "finpulse-redis-1"]
 
 
 def now():
@@ -130,13 +133,21 @@ def publish(source, export, essentials=None, group=None):
 def inventory(paths):
     """Fingerprint explicit sources, including symlink metadata, without logging content."""
     result = {}
-    for value in paths:
-        root = Path(value)
+    roots = [Path(value) for value in paths]
+    for root in roots:
         if not root.exists():
             raise ValueError("Required essentials source missing: " + root.name)
         candidates = [root, *sorted(root.rglob("*"))] if root.is_dir() else [root]
         for p in candidates:
             if p.is_symlink():
+                target = p.resolve(strict=True)
+                if target.name in FORBIDDEN or not any(
+                    target == allowed.absolute() or allowed.is_dir() and not allowed.is_symlink() and target.is_relative_to(allowed.resolve())
+                    for allowed in roots
+                ):
+                    raise ValueError("Symlink target is not explicitly covered by the essentials allowlist: " + p.name)
+                if p == root:
+                    raise ValueError("Use the resolved target as an essentials source: " + p.name)
                 result[str(p)] = "link:" + os.readlink(p)
             elif p.is_file():
                 result[str(p)] = digest(p)
@@ -145,11 +156,38 @@ def inventory(paths):
     return result
 
 
+def mutable_snapshot(path, limit=16 * 1024 * 1024):
+    """Read one stable inode in memory; atomic replacement does not invalidate it."""
+    path = Path(path)
+    if path.name in FORBIDDEN or path.resolve().name in FORBIDDEN:
+        raise ValueError("Forbidden private identity in mutable allowlist")
+    for _ in range(3):
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        with os.fdopen(descriptor, "rb") as source:
+            before = os.fstat(source.fileno())
+            if not stat.S_ISREG(before.st_mode) or before.st_size > limit:
+                raise ValueError("Mutable source must be a regular file of at most 16 MiB: " + path.name)
+            content = source.read(limit + 1)
+            after = os.fstat(source.fileno())
+        if len(content) <= limit and len(content) == before.st_size == after.st_size and before.st_mtime_ns == after.st_mtime_ns:
+            return content, before.st_mtime
+    raise RuntimeError("Mutable source changed during every snapshot attempt: " + path.name)
+
+
+def add_mutable(archive, paths):
+    for value in paths:
+        content, modified = mutable_snapshot(value)
+        info = tarfile.TarInfo(str(Path(value)).lstrip("/"))
+        info.size = len(content)
+        info.mode = 0o600
+        info.mtime = modified
+        archive.addfile(info, io.BytesIO(content))
+
+
 def capture(config, output):
     paths = config["essentials"]
-    forbidden = {"backup.age-key", "id_ed25519_github", "ssh_host_ed25519_key", "ssh_host_rsa_key"}
     before = inventory(paths)
-    if any(Path(p).name in forbidden for p in before):
+    if any(Path(p).name in FORBIDDEN for p in before):
         raise ValueError("Forbidden private identity in essentials allowlist")
     # No plaintext archive is ever written to disk.
     command = [config["age"], "-R", config["recipient"], "-o", str(output)]
@@ -158,6 +196,7 @@ def capture(config, output):
         with tarfile.open(fileobj=child.stdin, mode="w|gz", dereference=False) as archive:
             for value in paths:
                 archive.add(value, arcname=str(Path(value)).lstrip("/"))
+            add_mutable(archive, config.get("mutable", []))
             runtime = []
             ids = subprocess.check_output(["docker", "ps", "-q"], text=True).split()
             if ids:
@@ -168,7 +207,7 @@ def capture(config, output):
                         continue  # Exclude temporary administrator/test helper containers.
                     runtime.append({"name": container["Name"], "image": container["Config"]["Image"], "imageId": container["Image"],
                                     "mounts": container["Mounts"], "compose": {k: v for k, v in labels.items() if k.startswith("com.docker.compose.")}})
-            metadata = json.dumps({"capturedUtc": now(), "files": list(before), "runtime": runtime,
+            metadata = json.dumps({"capturedUtc": now(), "files": list(before), "mutableFiles": config.get("mutable", []), "runtime": runtime,
                                    "note": "Configuration snapshot; not a coordinated cross-database transaction."}).encode()
             info = tarfile.TarInfo("backupdesk-inventory.json")
             info.size = len(metadata)
@@ -185,6 +224,15 @@ def capture(config, output):
         raise RuntimeError("Configuration changed during capture; retry required")
 
 
+def validate_layout(config):
+    for value in config.get("mutable", []):
+        target = Path(value).resolve()
+        for stable in config["essentials"]:
+            root = Path(stable)
+            if target == root.resolve() or root.is_dir() and target.is_relative_to(root.resolve()):
+                raise ValueError("Mutable source overlaps guarded essentials: " + Path(value).name)
+
+
 def load_config(path):
     regular(path)
     if path.stat().st_mode & 0o022:
@@ -199,10 +247,38 @@ def load_config(path):
             info = executable.stat()
             if info.st_uid != 0 or info.st_mode & 0o022:
                 raise ValueError("Root execution requires root-owned, non-writable execution files")
+    validate_layout(config)
     return config
 
 
+def sources_ready():
+    result = subprocess.run(["docker", "inspect", *SOURCES], capture_output=True, text=True, timeout=15)
+    if result.returncode:
+        return False
+    containers = json.loads(result.stdout)
+    return len(containers) == len(SOURCES) and all(
+        c["State"].get("Running") and c["State"].get("Health", {}).get("Status", "healthy") == "healthy"
+        for c in containers
+    )
+
+
+def wait_for_sources(timeout=300, interval=5, check=None, clock=None, sleep=None):
+    check, clock, sleep = check or sources_ready, clock or time.monotonic, sleep or time.sleep
+    deadline = clock() + timeout
+    while True:
+        try:
+            if check():
+                return
+        except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
+            pass  # Docker may still be starting; the bounded retry handles it.
+        remaining = deadline - clock()
+        if remaining <= 0:
+            raise RuntimeError("Backup sources did not become healthy before the readiness deadline")
+        sleep(min(interval, remaining))
+
+
 def run(config, backfill=False):
+    validate_layout(config)
     export = Path(config["export"])
     source = Path(config["source"])
     group = grp.getgrnam(config["group"]).gr_gid if config.get("group") else None
@@ -242,10 +318,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=Path("/etc/backupdesk/config.json"))
     parser.add_argument("--backfill", action="store_true")
+    parser.add_argument("--wait-ready", action="store_true")
     args = parser.parse_args()
     os.umask(0o077)
     try:
-        run(load_config(args.config), args.backfill)
+        config = load_config(args.config)
+        if args.wait_ready:
+            wait_for_sources()
+            print(json.dumps({"event": "sources_ready", "utc": now()}))
+        else:
+            run(config, args.backfill)
     except Exception as error:
         # Do not emit subprocess output, credentials or plaintext archive paths.
         print(json.dumps({"event": "export_failed", "utc": now(), "errorType": type(error).__name__,

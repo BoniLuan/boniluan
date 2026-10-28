@@ -23,8 +23,13 @@ The essentials archive includes application environment/configuration, Relay mas
 keys and demo state/secrets, Lume secrets, Vigil credentials, TLS/Certbot state and a
 sanitized inventory of Compose-managed containers. It excludes the age decryption
 identity, host/client SSH private keys, dependency caches and monitoring history.
-Files and configuration/keyring hashes are checked across capture; concurrent
-configuration changes fail publication. Database snapshots are individually
+Stable configuration/keyring hashes are checked across capture; concurrent
+configuration changes fail publication. Live receiver state belongs separately in
+`mutable` as explicit regular files. Each is read from a stable inode into memory,
+with bounded retry for in-place changes, and streamed into encryption. Atomic file
+replacement does not invalidate the old inode snapshot. Mutable snapshots are
+limited to 16 MiB per file and must not overlap guarded sources.
+Database snapshots are individually
 consistent, not one coordinated transaction across all projects.
 
 ## Install and schedule
@@ -48,9 +53,13 @@ Create `/etc/backupdesk/config.json` with mode 0600. Required fields:
 | `age` | `/usr/local/lib/backupdesk/age`, the root-owned execution copy |
 | `recipient` | Public age recipient file |
 | `essentials` | Explicit absolute paths to required config, keyring, secret and certificate sources |
+| `mutable` | Optional regular live-state files, such as Relay's `receipts.json`; never keyrings or configuration directories |
 
 Never include the private age identity or a whole home/config directory. Validate
 every allowlisted path. Keep live runtime secrets and this deployment config out of Git.
+Use resolved paths for top-level essentials sources. Nested symlinks are accepted
+only when their targets are covered by the explicit allowlist; internal certificate
+links retain their archived targets. External and dangling links fail publication.
 The installer copies the existing trusted age binary; set `BACKUPDESK_AGE` if it is
 not at the default operator path. Root execution rejects writable or non-root-owned
 configuration and execution files.
@@ -66,7 +75,10 @@ systemctl list-timers backupdesk-publish.timer
 Only after a successful full batch, remove the general user-cron line marked
 `# encrypted-vps-application-backup`, preserving all other jobs including Vigil's
 03:15 backup. The timer runs at 03:45 Europe/Berlin, catches missed scheduled runs,
-and logs success/failure to the journal. No application restarts are required.
+and logs success/failure to the journal. A preflight waits up to five minutes for
+all six data-source containers to be running and healthy. Failed attempts retry after
+60 seconds, with a start-rate limit of five attempts per 15 minutes. No application
+restarts are required. The tracked systemd templates are under `systemd/`.
 
 Historical data batches are exported as `legacy-data-only`; never add a newly
 captured configuration archive to a historical batch. Existing published batch IDs

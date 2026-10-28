@@ -3,6 +3,11 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+import io
+import os
+import tarfile
+from unittest.mock import patch
+from types import SimpleNamespace
 
 spec = importlib.util.spec_from_file_location('publisher', Path(__file__).parents[1] / 'backupdesk_server.py')
 p = importlib.util.module_from_spec(spec)
@@ -80,6 +85,98 @@ class PublisherTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             p.capture({'essentials': [str(identity)]}, self.root / 'must-not-exist.age')
         self.assertFalse((self.root / 'must-not-exist.age').exists())
+
+    def test_external_symlink_source_is_rejected_before_encryption(self):
+        target = self.root / 'actual.env'; target.write_text('synthetic=value')
+        link = self.root / 'app.env'; link.symlink_to(target)
+        with patch.object(p.subprocess, 'Popen') as child:
+            with self.assertRaises(ValueError): p.capture({'essentials': [str(link)]}, self.root / 'output.age')
+            child.assert_not_called()
+
+    def test_nested_external_symlink_is_rejected(self):
+        tree = self.root / 'config'; tree.mkdir()
+        target = self.root / 'secret'; target.write_text('synthetic secret')
+        (tree / 'secret-link').symlink_to(target)
+        with self.assertRaises(ValueError): p.inventory([str(tree)])
+
+    def test_internal_certificate_links_have_archived_targets(self):
+        tree = self.root / 'certificates'; tree.mkdir()
+        (tree / 'archive').mkdir(); target = tree / 'archive' / 'certificate.pem'; target.write_text('synthetic certificate')
+        (tree / 'current.pem').symlink_to('archive/certificate.pem')
+        files = p.inventory([str(tree)])
+        self.assertIn(str(target), files)
+        buffer = io.BytesIO()
+        with tarfile.open(fileobj=buffer, mode='w') as archive: archive.add(tree, arcname='certificates')
+        with tarfile.open(fileobj=io.BytesIO(buffer.getvalue()), mode='r') as archive:
+            self.assertEqual(archive.extractfile('certificates/archive/certificate.pem').read(), b'synthetic certificate')
+            self.assertTrue(archive.getmember('certificates/current.pem').issym())
+
+    def test_live_receipt_during_dump_does_not_abort_publication(self):
+        stable = self.root / 'app.env'; stable.write_text('stable configuration')
+        receipts = self.root / 'receipts.json'; receipts.write_text('{"count":1}')
+        config = {'export': str(self.export), 'source': str(self.root), 'group': None,
+                  'lock': str(self.root / 'job.lock'), 'work': str(self.root), 'backupUser': 'synthetic',
+                  'dataScript': '/synthetic/script', 'essentials': [str(stable)], 'mutable': [str(receipts)]}
+        captured = []
+        def job(*args, **kwargs):
+            replacement = self.root / 'replacement'; replacement.write_text('{"count":2}'); replacement.replace(receipts)
+            return SimpleNamespace(stdout='Encrypted application backup: '+str(self.source)+'\n')
+        def capture(config, output):
+            memory = io.BytesIO()
+            with tarfile.open(fileobj=memory, mode='w') as archive: p.add_mutable(archive, config['mutable'])
+            with tarfile.open(fileobj=io.BytesIO(memory.getvalue()), mode='r') as archive:
+                captured.append(archive.extractfile(str(receipts).lstrip('/')).read())
+            output.write_bytes(b'synthetic ciphertext')
+        with patch.object(p.subprocess, 'run', side_effect=job), patch.object(p, 'capture', side_effect=capture): p.run(config)
+        self.assertEqual(captured, [b'{"count":2}'])
+        self.assertTrue((self.export / self.source.name / 'essentials.tar.gz.age').exists())
+
+    def test_atomic_replacement_during_mutable_read_keeps_old_inode(self):
+        receipts = self.root / 'receipts.json'; receipts.write_bytes(b'old complete snapshot')
+        original = p.os.fdopen
+        class Reader:
+            def __init__(self, source): self.source = source
+            def __enter__(self): return self
+            def __exit__(self, *args): self.source.close()
+            def fileno(self): return self.source.fileno()
+            def read(self, count):
+                replacement = receipts.parent / 'new-receipts'; replacement.write_bytes(b'new complete snapshot'); replacement.replace(receipts)
+                return self.source.read(count)
+        with patch.object(p.os, 'fdopen', side_effect=lambda *args, **kwargs: Reader(original(*args, **kwargs))):
+            content, _ = p.mutable_snapshot(receipts)
+        self.assertEqual(content, b'old complete snapshot')
+        self.assertEqual(receipts.read_bytes(), b'new complete snapshot')
+
+    def test_mutable_identity_and_symlinks_are_rejected(self):
+        identity = self.root / 'backup.age-key'; identity.write_text('synthetic private identity')
+        with self.assertRaises(ValueError): p.mutable_snapshot(identity)
+        link = self.root / 'alias'; link.symlink_to(identity)
+        with self.assertRaises(ValueError): p.mutable_snapshot(link)
+
+    def test_live_state_cannot_overlap_guarded_configuration(self):
+        receipts = self.root / 'receipts.json'; receipts.write_text('{}')
+        with self.assertRaises(ValueError):
+            p.validate_layout({'essentials': [str(self.root)], 'mutable': [str(receipts)]})
+
+    def test_readiness_waits_through_startup_and_finishes(self):
+        tick = [0]; states = iter([False, False, True])
+        def sleep(seconds): tick[0] += seconds
+        p.wait_for_sources(timeout=20, interval=5, check=lambda: next(states), clock=lambda: tick[0], sleep=sleep)
+        self.assertEqual(tick[0], 10)
+
+    def test_readiness_failure_is_bounded_and_retry_can_succeed(self):
+        tick = [0]
+        def sleep(seconds): tick[0] += seconds
+        with self.assertRaises(RuntimeError):
+            p.wait_for_sources(timeout=12, interval=5, check=lambda: False, clock=lambda: tick[0], sleep=sleep)
+        self.assertEqual(tick[0], 12)
+        p.wait_for_sources(check=lambda: True)
+
+    def test_running_but_unhealthy_database_is_not_ready(self):
+        containers = [{'State': {'Running': True, 'Health': {'Status': 'healthy'}}} for _ in p.SOURCES]
+        containers[0]['State']['Health']['Status'] = 'starting'
+        with patch.object(p.subprocess, 'run', return_value=SimpleNamespace(returncode=0, stdout=json.dumps(containers))):
+            self.assertFalse(p.sources_ready())
 
 
 if __name__ == '__main__': unittest.main()

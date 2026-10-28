@@ -1,0 +1,17 @@
+[Unit]
+Description=Encrypted application backups and restricted BackupDesk export
+After=docker.service
+Requires=docker.service
+StartLimitIntervalSec=15min
+StartLimitBurst=5
+[Service]
+Type=oneshot
+ExecStartPre=/usr/bin/python3 /usr/local/lib/backupdesk/backupdesk_server.py --wait-ready
+ExecStart=/usr/bin/python3 /usr/local/lib/backupdesk/backupdesk_server.py
+Restart=on-failure
+RestartSec=60s
+UMask=0077
+TimeoutStartSec=30min
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7

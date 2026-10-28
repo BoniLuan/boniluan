@@ -1,0 +1,8 @@
+[Unit]
+Description=Publish daily encrypted BackupDesk batches
+[Timer]
+OnCalendar=*-*-* 03:45:00 Europe/Berlin
+Persistent=true
+Unit=backupdesk-publish.service
+[Install]
+WantedBy=timers.target

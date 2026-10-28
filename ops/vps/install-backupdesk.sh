@@ -61,29 +61,7 @@ done <<<"$original_allow"
 systemctl reload ssh
 trap - ERR
 rm -f "$previous"
-cat >/etc/systemd/system/backupdesk-publish.service <<'SERVICE'
-[Unit]
-Description=Encrypted application backups and restricted BackupDesk export
-After=docker.service
-Requires=docker.service
-[Service]
-Type=oneshot
-ExecStart=/usr/bin/python3 /usr/local/lib/backupdesk/backupdesk_server.py
-UMask=0077
-TimeoutStartSec=30min
-Nice=10
-IOSchedulingClass=best-effort
-IOSchedulingPriority=7
-SERVICE
-cat >/etc/systemd/system/backupdesk-publish.timer <<'TIMER'
-[Unit]
-Description=Publish daily encrypted BackupDesk batches
-[Timer]
-OnCalendar=*-*-* 03:45:00 Europe/Berlin
-Persistent=true
-Unit=backupdesk-publish.service
-[Install]
-WantedBy=timers.target
-TIMER
+install -o root -g root -m 644 "$source_dir/systemd/backupdesk-publish.service" /etc/systemd/system/backupdesk-publish.service
+install -o root -g root -m 644 "$source_dir/systemd/backupdesk-publish.timer" /etc/systemd/system/backupdesk-publish.timer
 systemctl daemon-reload
 echo 'Installed. Validate configuration and run the service before migrating the general backup cron entry.'
