@@ -34,8 +34,10 @@ are 80 and 443. Database, FPM, Redis and management ports stay private/loopback.
 
 ## Encrypted backups
 
-`vps-backup.sh` runs daily at 03:45 Europe/Berlin, separately from Vigil's
-existing 03:15 backup. It uses a lock, atomic completion, SHA-256 checksums and
+`backupdesk-publish.timer` now orchestrates the general backup at 03:45
+Europe/Berlin, separately from Vigil's existing 03:15 cron backup. Its root-owned
+execution copies live in `/usr/local/lib/backupdesk`; `vps-backup.sh` remains the
+data-dump component, run as the backup operator. It uses a lock, atomic completion, SHA-256 checksums and
 30-day retention of its own completed batches. Output is under
 `/home/luan/projects/.vps-backups`; failures appear in `backup.log` and leave no
 completed batch. Each batch contains:
@@ -61,9 +63,14 @@ application against the restored copy. PostgreSQL dumps were actually restored,
 SQLite passed `PRAGMA integrity_check`, and Lume's restored database passed API
 readiness verification during this maintenance.
 
-No external backup destination has been configured. Keep an off-host copy of
-encrypted backups and the age identity separately before relying on recovery
-from loss of this VPS.
+The restricted BackupDesk SFTP export is installed at `/srv/backupdesk/backups`.
+It includes new essentials/configuration archives and backfilled historical data
+batches. Windows enrollment and the first verified copy to the PC are separate
+acceptance steps; server export alone is not an off-host backup. Keep the age
+identity separately before relying on recovery from loss of this VPS.
+
+See [BackupDesk setup and operation](BACKUPDESK.md) for access restrictions,
+key enrollment, the path-only deployment allowlist, scheduling and rollback.
 
 ## Recovery
 

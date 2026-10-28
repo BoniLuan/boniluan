@@ -502,3 +502,32 @@ PHP 8.3.33 was replaced by 8.5.12 in all three FinPulse PHP containers. The host
 Effective SSH configuration disables password and keyboard-interactive authentication, keeps public keys enabled and root login disabled, and preserves port 2277. UFW permits TCP 2277/80/443 in both address families; current Docker publications expose only 80/443 publicly, with management endpoints on loopback. Future Docker port publications must be audited separately because Docker forwarding bypasses UFW INPUT rules.
 
 Official third-party images still have scanner findings. The chosen policy preserves stable vendor images, isolates host collectors and records remaining findings in the private maintenance directory. No claim of a vulnerability-free host is made.
+
+
+## 2026-10-28 — BackupDesk restricted export
+
+The general encrypted application backup is now orchestrated by
+`backupdesk-publish.timer` at 03:45 Europe/Berlin with persistent missed-run
+handling. Its root-owned executables are in `/usr/local/lib/backupdesk`; its
+path-only private deployment configuration is `/etc/backupdesk/config.json`.
+The previous general user-cron entry was removed after validation. Vigil's
+independent 03:15 cron entry remains unchanged.
+
+The existing six data archives remain in `.vps-backups`. Completed exports in
+`/srv/backupdesk/backups` add an encrypted allowlisted essentials archive, a
+versioned manifest and a sanitized Compose deployment inventory. Historical
+data-only batches are explicitly marked. Private data and export copies each
+retain 30 days; the Windows application keeps all downloaded copies. Export
+copies add server disk usage. Grafana/Prometheus history is excluded.
+
+`vps-backup-reader` uses the existing SSH port 2277 and is restricted to a
+read-only SFTP chroot at `/srv/backupdesk`, with no shell, forwarding, Docker
+or sudo access. The SSH administrator allowlist explicitly preserves `luan`.
+Enrolled public keys are root-managed under `/etc/ssh/authorized_keys`.
+The PC generates its own private key; its public key must be enrolled before
+normal downloads can start. The age decryption identity is not exported.
+
+Source and operator instructions are in `boniluan/ops/vps/BACKUPDESK.md`.
+The Windows app is developed separately in `vps-backup-desktop`; Windows
+execution and first-PC enrollment require acceptance on the personal machine.
+Server export alone does not establish an off-host copy.
