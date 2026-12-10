@@ -14,10 +14,13 @@ services:
       - letsencrypt:/etc/letsencrypt:ro
       - certbot-webroot:/var/www/certbot:ro
       - ../relay/site:/usr/share/nginx/relay:ro
+      - ./nginx/dealwatch.conf:/etc/nginx/conf.d/zz-dealwatch.conf:ro
       - ${VIGIL_CONFIG_DIR:-/home/luan/.config/vigil}/htpasswd:/etc/nginx/.htpasswd-vigil:ro
     networks:
-      - default
-      - web-proxy
+      default: {}
+      web-proxy: {}
+      dealwatch-edge:
+        ipv4_address: 172.30.40.2
     healthcheck:
       test: ["CMD", "wget", "--quiet", "--spider", "http://127.0.0.1:8080/health"]
       interval: 30s
@@ -48,4 +51,6 @@ volumes:
 networks:
   web-proxy:
     name: web-proxy
+    external: true
+  dealwatch-edge:
     external: true
