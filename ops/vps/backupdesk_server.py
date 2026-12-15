@@ -28,6 +28,7 @@ DATA = {
     "sitio.db.age": "sitio",
     "redis.rdb.age": "finpulse",
 }
+OPTIONAL_DATA = {"dealwatch.tar.gz.age": "dealwatch"}
 FORBIDDEN = {"backup.age-key", "id_ed25519_github", "ssh_host_ed25519_key", "ssh_host_rsa_key"}
 SOURCES = ["finpulse-db-1", "vigil-postgres-1", "relay-dev-relay-db-1", "lume-db-1", "sitio-role", "finpulse-redis-1"]
 
@@ -60,10 +61,10 @@ def check_source(source):
     expected = {}
     for line in checksums.read_text().splitlines():
         match = re.fullmatch(r"([a-fA-F0-9]{64})  ([a-zA-Z0-9.-]+)", line)
-        if not match or match[2] not in DATA or match[2] in expected:
+        if not match or match[2] not in DATA | OPTIONAL_DATA or match[2] in expected:
             raise ValueError("Invalid source checksum list")
         expected[match[2]] = match[1].lower()
-    if set(expected) != set(DATA):
+    if not set(DATA).issubset(expected):
         raise ValueError("Incomplete source batch")
     for name, checksum in expected.items():
         path = source / name
@@ -85,14 +86,15 @@ def publish(source, export, essentials=None, group=None):
             regular(final / artifact["name"])
             if digest(final / artifact["name"]) != artifact["sha256"]:
                 raise ValueError("Existing export integrity failure")
-        if any(expected[a["name"]] != a["sha256"] for a in existing["artifacts"] if a["name"] in DATA):
+        if any(expected[a["name"]] != a["sha256"] for a in existing["artifacts"] if a["name"] in DATA | OPTIONAL_DATA):
             raise ValueError("Source conflicts with an existing export")
         return final
     export.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix=".partial-", dir=export))
     try:
         artifacts = []
-        for name, project in DATA.items():
+        for name in expected:
+            project = (DATA | OPTIONAL_DATA)[name]
             target = staging / name
             shutil.copyfile(source / name, target, follow_symlinks=False)
             if digest(target) != expected[name]:
@@ -162,7 +164,7 @@ def mutable_snapshot(path, limit=16 * 1024 * 1024):
     if path.name in FORBIDDEN or path.resolve().name in FORBIDDEN:
         raise ValueError("Forbidden private identity in mutable allowlist")
     for _ in range(3):
-        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         with os.fdopen(descriptor, "rb") as source:
             before = os.fstat(source.fileno())
             if not stat.S_ISREG(before.st_mode) or before.st_size > limit:

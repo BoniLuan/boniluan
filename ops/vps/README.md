@@ -88,3 +88,8 @@ Docker pruning or `docker compose down -v` on live projects.
 SSH effective configuration now comes from `/etc/ssh/sshd_config.d/00-vps-security.conf`: password and keyboard-interactive authentication are disabled, public keys are enabled, root login is disabled, and port 2277 is preserved. This fixes the earlier cloud-init include overriding the main file.
 
 Ubuntu package updates respect normal phased rollout; security updates are not phased. After the 2026-10-23 update, the kernel matched the installed expected kernel and no reboot-required marker was present. The needrestart automatic pass refreshed eligible services; deferred local service/session restarts remain recorded in the maintenance report.
+
+
+The December 15 DealWatch recovery integration is prepared in source and awaits
+production deployment. See [the focused checklist](DEPLOY-BACKUPDESK-DEALWATCH.md)
+and [coverage and recovery limits](BACKUPDESK.md#dealwatch-integration-prepared-production-deployment-pending).

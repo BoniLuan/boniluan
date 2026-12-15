@@ -122,3 +122,66 @@ Disable only `backupdesk-publish.timer` and restore the saved general cron line;
 preserve Vigil's independent job. Reverting SFTP requires validating administrator
 access before removing its drop-in and reloading SSH. Do not delete original data,
 age identities, certificates or application volumes.
+
+## DealWatch integration (prepared; production deployment pending)
+
+The December 15 source adds `dealwatch.tar.gz.age` to new data batches. Install
+`backupdesk_dealwatch.py` alongside `vps-backup.sh`; the latter invokes it as the
+backup operator. Existing six-artifact historical batches remain valid and are
+never relabeled as containing DealWatch. New batches fail as a whole if the
+DealWatch recovery capture fails. The independent 02:55 DealWatch snapshot cron
+and its seven-successful-date retention remain in place.
+
+The recovery bundle explicitly includes:
+
+- `data/dealwatch.sqlite3`, captured through the SQLite online backup API;
+- each `telegram/*.session`, captured through the same API, including committed WAL data;
+- `compose.env`, `web-secret-key`, and `telegram/worker.env`;
+- the private `media/` tree and per-file size/SHA-256 recovery metadata.
+
+Sources are the private DealWatch `.local/production` subtree. Reconfigure the
+helper's `--root` invocation if that deployment layout changes; never silently
+read another project's database. Configuration bytes are checked across capture.
+Symlinks and special files are rejected. Database snapshots are bounded to
+256 MiB each and 30 seconds; individual other files are bounded to 16 MiB.
+Revisit these limits before growth reaches them. SQLite snapshots are held in
+memory; the tar stream goes directly into age, with no plaintext archive on disk.
+Transient locks, SQLite journals/WAL sidecars, old releases and duplicate local
+snapshots are excluded. The SQLite backup API accounts for committed journal data.
+
+These are individually consistent snapshots, not a shared transaction between
+the app database, Telegram session and photos. Media cleanup can race capture and
+cause a retry. Missing historical photos use the application's placeholder behavior.
+
+### Deployment and recovery validation
+
+See [the focused deployment checklist](DEPLOY-BACKUPDESK-DEALWATCH.md). No SSH,
+firewall, application images or application restarts are needed. Keep existing
+completed exports and originals during deployment and rollback.
+
+After the first real batch, an operator can validate its recovery bundle:
+
+```sh
+sudo python3 /usr/local/lib/backupdesk/verify-dealwatch-backup.py \
+  --archive /srv/backupdesk/backups/BATCH_ID/dealwatch.tar.gz.age \
+  --identity /path/to/private/backup.age-key
+```
+
+This checks the encrypted artifact against its published manifest, decrypts the
+archive through a pipe, verifies every member against recovery metadata, and
+restores both kinds of SQLite database into a private disposable directory for
+integrity and foreign-key checks. Only counts and the batch ID are printed;
+secrets are never printed. It does not start an application or Telegram worker,
+and does not prove provider login or message delivery. Temporary SQLite files are
+removed on normal completion/failure; investigate private temporary directories
+after a host crash or SIGKILL. Never run this automatically from the SFTP account.
+
+For an actual recovery, keep the worker stopped and restore into a new private
+location. Preserve the damaged/original files. Reconcile delivery outcomes,
+checkpoints and bot offsets after the snapshot; restoring old state may replay
+messages. Review current source/media grants and retention before exposing restored
+photos or starting exactly one worker. An old backup is not evidence of current
+permission. The PC retains encrypted batches indefinitely by owner choice; source
+photo deletion does not remove old backup copies. Restrict local disk access and
+handle any required removal from retained archives as a separate operator action.
+The age identity remains outside every export and requires a protected off-host copy.

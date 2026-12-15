@@ -35,6 +35,10 @@ docker exec finpulse-redis-1 sh -ec '
   redis-cli --rdb "$path" >/dev/null 2>&1
   cat "$path"
 ' | age -R "$recipient" -o "$run_dir/redis.rdb.age"
+# Both live SQLite databases (application and Telegram session) use online snapshots.
+# This explicit recovery bundle also includes secrets and private media.
+python3 "$(dirname -- "$0")/backupdesk_dealwatch.py" |
+  age -R "$recipient" -o "$run_dir/dealwatch.tar.gz.age"
 (cd "$run_dir" && sha256sum *.age > SHA256SUMS)
 final="$backup_root/$(date -u +%Y%m%dT%H%M%SZ)"
 mv "$run_dir" "$final"

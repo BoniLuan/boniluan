@@ -17,6 +17,8 @@ install -d -o root -g backupdesk-readers -m 750 /srv/backupdesk/backups
 install -d -o root -g root -m 700 /var/lib/backupdesk
 install -d -o root -g root -m 755 /etc/ssh/authorized_keys
 install -o root -g root -m 755 "$source_dir/backupdesk_server.py" /usr/local/lib/backupdesk/backupdesk_server.py
+install -o root -g root -m 755 "$source_dir/verify-dealwatch-backup.py" /usr/local/lib/backupdesk/verify-dealwatch-backup.py
+install -o root -g root -m 755 "$source_dir/backupdesk_dealwatch.py" /usr/local/lib/backupdesk/backupdesk_dealwatch.py
 install -o root -g root -m 755 "$source_dir/vps-backup.sh" /usr/local/lib/backupdesk/vps-backup.sh
 install -o root -g root -m 755 "$source_dir/backupdesk-admin.py" /usr/local/lib/backupdesk/backupdesk-admin.py
 if [[ ! -f /etc/backupdesk/config.json ]]; then

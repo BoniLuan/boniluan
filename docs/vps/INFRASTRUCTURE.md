@@ -531,3 +531,18 @@ Source and operator instructions are in `boniluan/ops/vps/BACKUPDESK.md`.
 The Windows app is developed separately in `vps-backup-desktop`; Windows
 execution and first-PC enrollment require acceptance on the personal machine.
 Server export alone does not establish an off-host copy.
+
+
+## 2026-12-15 — Prepared BackupDesk completion and DealWatch coverage
+
+The Windows downloader review fixes and DealWatch recovery integration are ready
+in source. Production installation and real-batch verification are pending explicit
+approval; the current live shared export does not yet include DealWatch. DealWatch
+continues its separate daily local SQLite snapshot at 02:55 Europe/Berlin.
+
+The prepared bundle captures the application and Telegram session SQLite databases
+through the online backup API, explicit production secrets/configuration and private
+media. Historical batch coverage remains immutable. See
+[the focused deployment and validation checklist](../../ops/vps/DEPLOY-BACKUPDESK-DEALWATCH.md).
+PC enrollment, first off-host download, Windows acceptance and a separately protected
+off-host age identity remain necessary before relying on recovery from VPS loss.

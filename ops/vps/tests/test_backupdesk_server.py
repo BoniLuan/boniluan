@@ -19,7 +19,7 @@ class PublisherTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        self.source = self.root / '20261028T034500Z'
+        self.source = self.root / p.dt.datetime.now(p.dt.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
         self.source.mkdir()
         self.export = self.root / 'export'
         for name in p.DATA:
@@ -177,6 +177,28 @@ class PublisherTests(unittest.TestCase):
         containers[0]['State']['Health']['Status'] = 'starting'
         with patch.object(p.subprocess, 'run', return_value=SimpleNamespace(returncode=0, stdout=json.dumps(containers))):
             self.assertFalse(p.sources_ready())
+
+
+    def test_fifo_mutable_source_is_rejected_without_blocking(self):
+        import subprocess
+        fifo = self.root / 'fifo'
+        os.mkfifo(fifo)
+        code = "import sys;sys.path.insert(0,sys.argv[1]);import backupdesk_server as p;p.mutable_snapshot(sys.argv[2])"
+        result = subprocess.run(['python3', '-c', code, str(Path(__file__).parents[1]), str(fifo)],
+                                capture_output=True, timeout=3)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b'ValueError', result.stderr)
+
+    def test_optional_dealwatch_artifact_and_legacy_batches_coexist(self):
+        name = 'dealwatch.tar.gz.age'
+        (self.source / name).write_bytes(b'synthetic encrypted DealWatch')
+        with (self.source / 'SHA256SUMS').open('a') as stream:
+            stream.write(p.digest(self.source / name) + '  ' + name + '\n')
+        final = p.publish(self.source, self.export)
+        manifest = json.loads((final / 'manifest.json').read_text())
+        self.assertEqual(len(manifest['artifacts']), 7)
+        self.assertEqual(next(a['project'] for a in manifest['artifacts'] if a['name'] == name), 'dealwatch')
+        self.assertEqual(p.publish(self.source, self.export), final)
 
 
 if __name__ == '__main__': unittest.main()
